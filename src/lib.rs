@@ -9,6 +9,13 @@ use embedded_hal::blocking::i2c;
 pub use types::*;
 
 #[derive(Debug)]
+pub enum McpError<E> {
+    I2c(E),
+    
+    ThermocoupleDisconnected,
+}
+
+#[derive(Debug)]
 pub struct MCP9600<I2C> {
     // The concrete I2C device implementation
     i2c: I2C,
@@ -52,14 +59,21 @@ where
     }
 
     /// Reads the `hot junction` or thermocouple side
-    /// ! This will still succeed even if there is no thermocouple connected !
-    pub fn read_hot_junction(&mut self) -> Result<f32, E> {
-        let mut data = [0u8, 0u8];
-        self.i2c.write_read(
-            self.address as u8,
-            &[Register::HotJunction as u8],
-            &mut data,
-        )?;
+    pub fn read_hot_junction(&mut self) -> Result<f32, McpError<E>> {
+        let mut status_data = [0u8];
+        self.i2c
+            .write_read(self.address as u8, &[Register::Status as u8], &mut status_data)
+            .map_err(McpError::I2c)?;
+
+        // Check open circuit flag on bit 4 and return error if it's high (No TC detected)
+        if (status_data[0] & 0b0001_0000) != 0 {
+            return Err(McpError::ThermocoupleDisconnected);
+        }
+
+        let mut data = [0u8; 2];
+        self.i2c
+            .write_read(self.address as u8, &[Register::HotJunction as u8], &mut data)
+            .map_err(McpError::I2c)?;
         let data = RawTemperature {
             msb: data[0],
             lsb: data[1],
